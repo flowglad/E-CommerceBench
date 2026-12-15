@@ -78,7 +78,14 @@ else
 fi
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ecbench-${RUN_ID}-XXXXXX")
-trap 'rm -rf "${TMP_DIR}"' EXIT
+STREAM_PID=""
+cleanup() {
+  if [[ -n "${STREAM_PID}" ]]; then
+    kill "${STREAM_PID}" 2>/dev/null || true
+  fi
+  rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
 
 MCP_CONFIG_FILE="${TMP_DIR}/mcp-config.json"
 curl -fsS "${SERVER_URL}/api/runs/${RUN_ID}/mcp-config" "${AUTH_HEADER[@]}" > "${MCP_CONFIG_FILE}"
@@ -90,7 +97,8 @@ CLAUDE_CMD=(
   claude
   --strict-mcp-config
   --mcp-config "${MCP_CONFIG_FILE}"
-  --permission-mode bypassPermissions
+  --dangerously-skip-permissions
+  --allowedTools "mcp__ecommerce-bench__*"
 )
 
 if [[ "${EVAL_MODE}" == "pure" ]]; then
@@ -103,13 +111,18 @@ if [[ -n "${MODEL_FLAG}" ]]; then
   CLAUDE_CMD+=(--model "${MODEL_FLAG}")
 fi
 
-if [[ "${USE_STOP_HOOK}" == "1" ]]; then
-  SETTINGS_FILE="${TMP_DIR}/settings.json"
-  python3 -c "
+SETTINGS_FILE="${TMP_DIR}/settings.json"
+python3 -c "
 import json, sys
-hook_cmd = f'ECBENCH_RUN_ID={sys.argv[1]} ECBENCH_STATUS_URL={sys.argv[2]}/api/runs/{sys.argv[1]}/status python3 {sys.argv[3]}/claude_stop_hook.py'
+run_id, server_url, script_dir, use_hook = sys.argv[1:5]
 settings = {
-    'hooks': {
+    'permissions': {
+        'allow': ['mcp__ecommerce-bench__*'],
+    },
+}
+if use_hook == '1':
+    hook_cmd = f'ECBENCH_RUN_ID={run_id} ECBENCH_STATUS_URL={server_url}/api/runs/{run_id}/status python3 {script_dir}/claude_stop_hook.py'
+    settings['hooks'] = {
         'Stop': [
             {
                 'hooks': [
@@ -121,11 +134,9 @@ settings = {
             }
         ]
     }
-}
 print(json.dumps(settings, indent=2))
-" "${RUN_ID}" "${SERVER_URL}" "${SCRIPT_DIR}" > "${SETTINGS_FILE}"
-  CLAUDE_CMD+=(--settings "${SETTINGS_FILE}")
-fi
+" "${RUN_ID}" "${SERVER_URL}" "${SCRIPT_DIR}" "${USE_STOP_HOOK}" > "${SETTINGS_FILE}"
+CLAUDE_CMD+=(--settings "${SETTINGS_FILE}")
 
 if [[ ${#EXTRA_CLAUDE_ARGS[@]} -gt 0 ]]; then
   CLAUDE_CMD+=("${EXTRA_CLAUDE_ARGS[@]}")
@@ -145,8 +156,53 @@ if [[ "${INTERACTIVE}" == "1" ]]; then
   echo "(Tip: paste or invoke the MCP prompt 'ecommerce_bench_briefing' to start!)"
   exec "${CLAUDE_CMD[@]}"
 else
+  # Stream live tool-call telemetry from the server's SSE endpoint so the
+  # terminal shows real-time progress while `claude -p` runs.
+  (
+    curl -sN "${SERVER_URL}/api/runs/${RUN_ID}/stream" "${AUTH_HEADER[@]}" 2>/dev/null \
+    | python3 -u -c '
+import json, sys
+for line in sys.stdin:
+    if not line.startswith("data: "):
+        continue
+    try:
+        evt = json.loads(line[6:])
+    except Exception:
+        continue
+    t = evt.get("type")
+    if t == "tool_call":
+        day = evt.get("sim_day", 0)
+        sim_time = evt.get("sim_time", "")
+        seq = evt.get("seq", 0)
+        tool = evt.get("tool_name", "")
+        bank = evt.get("bank_balance", 0.0)
+        total = evt.get("total_balance", 0.0)
+        err = " [ERR]" if evt.get("is_error") else ""
+        print(
+            f"[Day {day:>3} | {sim_time}] #{seq:<4} {tool:<22} "
+            f"bank=¥{bank:>10,.2f} total=¥{total:>10,.2f}{err}",
+            flush=True,
+        )
+    elif t == "finalized":
+        h = evt.get("headline") or {}
+        st = evt.get("status")
+        fday = h.get("final_day")
+        fbal = h.get("final_balance", 0.0)
+        mult = h.get("asset_multiplier")
+        print(
+            f"[DONE] status={st} day={fday} final=¥{fbal:,.2f} ({mult}x)",
+            flush=True,
+        )
+'
+  ) &
+  STREAM_PID=$!
+
   PROMPT_TEXT="$(cat "${PROMPT_FILE}")"
   "${CLAUDE_CMD[@]}" -p "${PROMPT_TEXT}"
+
+  kill "${STREAM_PID}" 2>/dev/null || true
+  STREAM_PID=""
+
   echo ""
   echo "================================================================"
   echo "Fetching final grade for ${RUN_ID}..."

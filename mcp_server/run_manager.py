@@ -180,8 +180,10 @@ class RunManager:
         self.runs_root.mkdir(parents=True, exist_ok=True)
         self.store = RunStore(config.data_dir / "ecbench.sqlite3")
 
-        # Ensure supplier NPC uses fast backoff in server mode unless overridden.
+        # Ensure supplier NPC uses fast backoff and skips O(N^2) live PNG
+        # redraws on every negotiation turn in server mode unless overridden.
         os.environ.setdefault("NPC_FAST_RETRY", "1")
+        os.environ.setdefault("ECBENCH_SKIP_LIVE_PLOTS", "1")
         if config.npc_model:
             os.environ.setdefault("NPC_MODEL", config.npc_model)
 

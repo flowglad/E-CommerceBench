@@ -92,9 +92,25 @@ Do NOT quote specific prices unless responding to a general catalog inquiry (use
 """
 
 
+_SUPPLIER_CLIENTS: Dict[tuple, object] = {}
+
+
+def _get_supplier_client(api_key: str, base_url: Optional[str]):
+    from openai import OpenAI
+
+    key = (api_key, base_url or "")
+    client = _SUPPLIER_CLIENTS.get(key)
+    if client is None:
+        kwargs = {"api_key": api_key, "timeout": float(os.getenv("NPC_TIMEOUT_SECONDS", "25"))}
+        if base_url:
+            kwargs["base_url"] = base_url
+        client = OpenAI(**kwargs)
+        _SUPPLIER_CLIENTS[key] = client
+    return client
+
+
 def _call_supplier_llm(messages: List[Dict[str, str]]) -> str:
     import time
-    from openai import OpenAI
 
     # Both are exported by agent.ecommerce_agent.setup_model_env from the
     # "npc_tools" entry of models_config.json. Fall back to OPENAI_API_KEY so
@@ -107,7 +123,7 @@ def _call_supplier_llm(messages: List[Dict[str, str]]) -> str:
             "The supplier NPC has no API key. Set the npc_tools entry in "
             "models_config.json, or export OPENAI_API_KEY."
         )
-    client = OpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {}))
+    client = _get_supplier_client(api_key, base_url)
 
     fast_retry = os.getenv("NPC_FAST_RETRY", "").lower() in ("1", "true", "yes")
     max_retries = 4 if fast_retry else 6

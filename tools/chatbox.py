@@ -32,6 +32,8 @@ from .opponent.kernel_manager import KernelManager
 
 
 def _plot_negotiation_charts(env) -> None:
+    if os.getenv("ECBENCH_SKIP_LIVE_PLOTS", "").lower() in ("1", "true", "yes"):
+        return
     if not getattr(env, "kernel_manager", None) or not getattr(
         env, "chatbox_log_dir", None
     ):

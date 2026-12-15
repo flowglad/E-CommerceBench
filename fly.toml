@@ -17,6 +17,7 @@ primary_region = 'iad'
   ECBENCH_DATA_DIR = '/data'
   NPC_MODEL = 'gpt-4o-mini-2024-07-18'
   NPC_FAST_RETRY = '1'
+  ECBENCH_SKIP_LIVE_PLOTS = '1'
   PYTHONHASHSEED = '0'
 
 [mounts]
