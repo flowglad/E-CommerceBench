@@ -1,6 +1,7 @@
 .git
 .venv
 venv
+fly.toml
 __pycache__
 *.pyc
 .pytest_cache
