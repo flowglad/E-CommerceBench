@@ -151,9 +151,13 @@ echo "  Results  : ${SERVER_URL}/api/runs/${RUN_ID}/results"
 echo "  Plot PNG : ${SERVER_URL}/api/runs/${RUN_ID}/plot.png"
 echo "================================================================"
 
+WORK_DIR="${TMP_DIR}/workspace"
+mkdir -p "${WORK_DIR}"
+
 if [[ "${INTERACTIVE}" == "1" ]]; then
   echo "Launching interactive Claude Code session..."
   echo "(Tip: paste or invoke the MCP prompt 'ecommerce_bench_briefing' to start!)"
+  cd "${WORK_DIR}"
   exec "${CLAUDE_CMD[@]}"
 else
   # Stream live tool-call telemetry from the server's SSE endpoint so the
@@ -198,7 +202,7 @@ for line in sys.stdin:
   STREAM_PID=$!
 
   PROMPT_TEXT="$(cat "${PROMPT_FILE}")"
-  "${CLAUDE_CMD[@]}" -p "${PROMPT_TEXT}"
+  (cd "${WORK_DIR}" && "${CLAUDE_CMD[@]}" -p "${PROMPT_TEXT}")
 
   kill "${STREAM_PID}" 2>/dev/null || true
   STREAM_PID=""
