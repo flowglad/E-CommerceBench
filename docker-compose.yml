@@ -1,0 +1,24 @@
+services:
+  ecbench:
+    build: .
+    image: flowglad/ecommerce-bench-mcp:latest
+    ports:
+      - "${ECBENCH_PORT:-8000}:8000"
+    environment:
+      # Required for the supplier NPC dialogue voice (default: gpt-4o-mini).
+      # Negotiation prices are 100% deterministic; the LLM only renders dialogue.
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      # Optional: override NPC model or OpenAI-compatible base URL
+      NPC_MODEL: "${NPC_MODEL:-gpt-4o-mini-2024-07-18}"
+      NPC_BASE_URL: "${NPC_BASE_URL:-}"
+      # Optional: protect /api/* control plane endpoints with a Bearer token
+      ECBENCH_API_KEY: "${ECBENCH_API_KEY:-}"
+      # Optional: set when behind a public domain (e.g. Railway / Fly.io)
+      ECBENCH_PUBLIC_URL: "${ECBENCH_PUBLIC_URL:-}"
+      ECBENCH_DATA_DIR: "/data"
+    volumes:
+      - ecbench_data:/data
+    restart: unless-stopped
+
+volumes:
+  ecbench_data:

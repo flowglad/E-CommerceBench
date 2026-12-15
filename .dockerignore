@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+log
+runs_data
+assets
+context_manager
+docs
+tests
+scripts
+.env
+.env.local
+models_config.local.json
+.DS_Store

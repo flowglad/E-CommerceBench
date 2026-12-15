@@ -1,0 +1,11 @@
+# Lightweight dependencies for the hosted E-Commerce Bench MCP server
+# (omits transformers/anthropic which are only used by the standalone run.py CLI)
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+openai>=1.40
+requests>=2.31
+mcp>=1.9.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+httpx>=0.27.0

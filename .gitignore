@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local configs & secrets
+.env
+.env.local
+models_config.local.json
+
+# Runtime logs & hosted server state
+log/
+runs_data/
+.ecbench_tmp/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.pkl
+
+# OS
+.DS_Store

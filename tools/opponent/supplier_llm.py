@@ -97,10 +97,11 @@ def _call_supplier_llm(messages: List[Dict[str, str]]) -> str:
     from openai import OpenAI
 
     # Both are exported by agent.ecommerce_agent.setup_model_env from the
-    # "npc_tools" entry of models_config.json. base_url is empty for provider
-    # "openai", where the SDK default is correct.
-    api_key = os.getenv("GPT_API_KEY")
-    base_url = os.getenv("GPT_BASE_URL") or None
+    # "npc_tools" entry of models_config.json. Fall back to OPENAI_API_KEY so
+    # standalone/MCP hosting works with a single standard key.
+    api_key = os.getenv("GPT_API_KEY") or os.getenv("OPENAI_API_KEY")
+    base_url = os.getenv("GPT_BASE_URL") or os.getenv("NPC_BASE_URL") or None
+    model_name = os.getenv("NPC_MODEL") or SUPPLIER_MODEL
     if not api_key:
         raise RuntimeError(
             "The supplier NPC has no API key. Set the npc_tools entry in "
@@ -108,11 +109,12 @@ def _call_supplier_llm(messages: List[Dict[str, str]]) -> str:
         )
     client = OpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {}))
 
-    max_retries = 6
+    fast_retry = os.getenv("NPC_FAST_RETRY", "").lower() in ("1", "true", "yes")
+    max_retries = 4 if fast_retry else 6
     for attempt in range(max_retries):
         try:
             completion = client.chat.completions.create(
-                model=SUPPLIER_MODEL,
+                model=model_name,
                 messages=messages,
                 max_completion_tokens=4096,
                 stream=False,
@@ -121,7 +123,8 @@ def _call_supplier_llm(messages: List[Dict[str, str]]) -> str:
         except Exception as e:
             print(f"Attempt {attempt + 1}/{max_retries} failed: {e}")
             if attempt < max_retries - 1:
-                time.sleep(60)
+                delay = min(2 ** (attempt + 1), 15) if fast_retry else 60
+                time.sleep(delay)
             else:
                 raise
 
