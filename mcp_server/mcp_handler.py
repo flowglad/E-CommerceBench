@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import contextvars
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
-from mcp.server.lowlevel.server import Server, ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
+from mcp.server.lowlevel.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import (
@@ -31,19 +32,18 @@ from starlette.types import Receive, Scope, Send
 
 from tools import ECOMMERCE_TOOL_SCHEMAS
 
-from .prompts import build_run_briefing
 from .run_manager import RunManager
 
 logger = logging.getLogger(__name__)
 
-_CURRENT_RUN_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "ecbench_run_token", default=""
+_CURRENT_RUN: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
+    "ecbench_run"
 )
 
 
-def _build_mcp_tools() -> List[Tool]:
+def _build_mcp_tools() -> list[Tool]:
     """Convert native ECOMMERCE_TOOL_SCHEMAS verbatim into MCP Tool objects."""
-    mcp_tools: List[Tool] = []
+    mcp_tools: list[Tool] = []
     for schema in ECOMMERCE_TOOL_SCHEMAS:
         mcp_tools.append(
             Tool(
@@ -62,22 +62,16 @@ class EcommerceMCPApp:
         self.run_manager = run_manager
         self._mcp_tools = _build_mcp_tools()
 
-        default_instructions = build_run_briefing(
-            initial_balance=100000.0,
-            daily_fee=50.0,
-            max_days=365,
-            include_mcp_note=True,
-        )
-
         self.server = Server(
             name="ecommerce-bench",
             version="1.0.0",
-            instructions=default_instructions,
             on_list_tools=self._on_list_tools,
             on_call_tool=self._on_call_tool,
             on_list_prompts=self._on_list_prompts,
             on_get_prompt=self._on_get_prompt,
         )
+
+        self.server.middleware.append(self._briefing_middleware)
 
         # Stateless Streamable HTTP with JSON responses:
         # - Survives server restarts, container redeploys, and Claude Code --resume
@@ -92,6 +86,17 @@ class EcommerceMCPApp:
             ),
         )
 
+    async def _briefing_middleware(
+        self, ctx: ServerRequestContext[Any], call_next: CallNext
+    ) -> HandlerResult:
+        # The SDK shares one Server across runs. Only modify this request's response.
+        result = await call_next(ctx)
+        if ctx.method in ("initialize", "server/discover") and isinstance(result, dict):
+            result["instructions"] = self.run_manager.get_briefing_for_run(
+                _CURRENT_RUN.get()
+            )
+        return result
+
     async def _on_list_tools(
         self,
         ctx: ServerRequestContext[Any],
@@ -104,15 +109,7 @@ class EcommerceMCPApp:
         ctx: ServerRequestContext[Any],
         params: CallToolRequestParams,
     ) -> CallToolResult:
-        run_token = _CURRENT_RUN_TOKEN.get()
-        if not run_token:
-            return CallToolResult(
-                content=[
-                    TextContent(type="text", text='{"error": "Missing run token in MCP URL."}')
-                ],
-                isError=True,
-            )
-
+        run_token = _CURRENT_RUN.get()["run_token"]
         resp_text, is_error = await self.run_manager.execute_tool(
             run_token,
             params.name,
@@ -145,12 +142,7 @@ class EcommerceMCPApp:
         ctx: ServerRequestContext[Any],
         params: GetPromptRequestParams,
     ) -> GetPromptResult:
-        run_token = _CURRENT_RUN_TOKEN.get()
-        meta = self.run_manager.store.get_run_by_token(run_token) if run_token else None
-        if meta:
-            briefing = self.run_manager.get_briefing_for_run(meta)
-        else:
-            briefing = build_run_briefing()
+        briefing = self.run_manager.get_briefing_for_run(_CURRENT_RUN.get())
         return GetPromptResult(
             description="E-Commerce Bench episode briefing",
             messages=[
@@ -187,9 +179,8 @@ class EcommerceMCPApp:
             await resp(scope, receive, send)
             return
 
-        # Capture client info on initialize calls when available via body/headers.
-        token_ctx = _CURRENT_RUN_TOKEN.set(run_token)
+        run_ctx = _CURRENT_RUN.set(meta)
         try:
             await self.session_manager.handle_request(scope, receive, send)
         finally:
-            _CURRENT_RUN_TOKEN.reset(token_ctx)
+            _CURRENT_RUN.reset(run_ctx)

@@ -139,7 +139,7 @@ def test_mcp_exposes_exact_18_tools_and_full_episode_grading(tmp_path: Path):
                 req_id=1,
             )
             assert init_resp["result"]["serverInfo"]["name"] == "ecommerce-bench"
-            assert "Wang Wang" in init_resp["result"]["instructions"]
+            assert init_resp["result"]["instructions"] == run["prompt"]
 
             tools_resp = _mcp_post(client, mcp_url, "tools/list", {}, req_id=2)
             mcp_tools = tools_resp["result"]["tools"]
@@ -158,6 +158,7 @@ def test_mcp_exposes_exact_18_tools_and_full_episode_grading(tmp_path: Path):
             )
             prompt_text = prompt_resp["result"]["messages"][0]["content"]["text"]
             assert "over 2 days" in prompt_text
+            assert prompt_text == init_resp["result"]["instructions"]
 
             # 5. Execute real tools via MCP
             bal_resp = _mcp_post(
@@ -381,6 +382,7 @@ async def test_official_mcp_streamable_http_client(tmp_path: Path):
             async with ClientSession(read_stream, write_stream) as session:
                 init = await session.initialize()
                 assert init.server_info.name == "ecommerce-bench"
+                assert init.instructions == run["prompt"]
 
                 tools = await session.list_tools()
                 assert len(tools.tools) == 18
@@ -416,5 +418,45 @@ async def test_official_mcp_streamable_http_client(tmp_path: Path):
                 )
             ).json()
             assert proxied["mcp_url"].startswith("https://ecbench.fly.dev/mcp/")
+    finally:
+        srv.stop()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_mcp_briefings_follow_each_run(tmp_path: Path):
+    srv = _LiveServer(tmp_path)
+    srv.start()
+    try:
+        async with httpx.AsyncClient(base_url=srv.base_url) as client:
+
+            async def check_briefing(days, balance):
+                created = await client.post(
+                    "/api/runs", json={"max_days": days, "initial_balance": balance}
+                )
+                run = created.raise_for_status().json()
+                prompt = (await client.get(f"/api/runs/{run['run_id']}/prompt")).text
+                assert f"over {days} days" in prompt
+                assert f"Starts at ¥{balance}." in prompt
+                for _ in range(2):
+                    response = await client.post(
+                        run["mcp_url"],
+                        headers={"Accept": "application/json, text/event-stream"},
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {
+                                "protocolVersion": "2025-06-18",
+                                "capabilities": {},
+                                "clientInfo": {"name": "test", "version": "1"},
+                            },
+                        },
+                    )
+                    assert (
+                        response.raise_for_status().json()["result"]["instructions"]
+                        == prompt
+                    )
+
+            await asyncio.gather(check_briefing(30, 42000), check_briefing(365, 100000))
     finally:
         srv.stop()

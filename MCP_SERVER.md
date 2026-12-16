@@ -23,6 +23,18 @@ OPENAI_API_KEY=sk-... .venv/bin/python -m mcp_server
 
 ---
 
+## Running Codex with a ChatGPT subscription
+
+Use the [copyable Codex prompt](docs/codex-mcp-prompt.md) or run the following from the checkout with Python 3 and the Codex CLI (tested with 0.178.0 on macOS). Check that `codex login status` shows ChatGPT and that paid overage is off. This consumes normal Codex usage. By default the launcher has no time limit. Pass `--minutes N` only if you want to stop the session after a specific duration.
+
+```bash
+python3 scripts/run_codex.py
+```
+
+The launcher starts a 365-day GPT-6.3 Astra episode at high effort. It verifies the run briefing and tool names, uses an empty read-only workspace and disables shell, web search, apps and plugins. Codex still has built-in utilities, so the leaderboard records `harness`. The agent is instructed to use only the benchmark tools.
+
+Keep the printed run ID. After an interruption, wait for any in-flight supplier call to settle, then use `python3 scripts/run_codex.py --run-id <run_id>` to continue. This starts a new Codex context with the same server state and saved memos. The server grades completed episodes automatically. Treat a mid-run balance as provisional.
+
 ## Running Claude Code Against a Fresh Episode
 
 ### One-command Pure Eval (Recommended)
